@@ -157,12 +157,27 @@ class PushNotificationService {
         await _queuePendingPayload(message.data);
       } else if (message.data['type'] == 'diary_new') {
         await _saveDiaryLocally(message.data);
+        // ✅ FIX (2026-11-29): this save-on-arrival path only ever existed
+        // to persist the data - nothing told an already-open Diary list to
+        // reload, unlike _handleNotificationTap()'s correspondence_new
+        // branch, which does call this after its own save (see that
+        // branch's own comment). Confirmed live: a push landing while the
+        // Diary/Correspondence list was already on screen saved correctly
+        // to SQLite every time, but the visible list stayed stale until a
+        // manual pull-to-refresh or an unrelated sync happened to fire -
+        // notifyExternalDataChange() is exactly what each list's own
+        // stateStream listener (diary.dart/correspondence.dart/
+        // report_cards_list.dart) is already waiting for.
+        DataSyncService.instance.notifyExternalDataChange();
       } else if (message.data['type'] == 'correspondence_new') {
         await _saveCorrespondenceLocally(message.data); // uncomment when ready
+        DataSyncService.instance.notifyExternalDataChange();
       } else if (message.data['type'] == 'diary_comment_new') {
         await _saveDiaryCommentLocally(message.data); // ✅ Catch the comment!
+        DataSyncService.instance.notifyExternalDataChange();
       } else if (message.data['type'] == 'report_card_available') {
         await _syncReportCardListLocally(message.data);
+        DataSyncService.instance.notifyExternalDataChange();
       }
 
       // ✅ NEW (2026-10-10): show a real OS notification instead of the

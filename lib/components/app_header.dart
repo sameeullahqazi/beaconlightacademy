@@ -343,7 +343,8 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text("Log Out"),
-        content: const Text("Are you sure you want to log out?"),
+        content: const Text(
+            "Are you sure you want to log out?\n\nYou'll need to enter your password again next time. Your downloaded data (diary, correspondence, report cards) stays on this device - use \"Reset App Data\" in Settings if you want that cleared too."),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),

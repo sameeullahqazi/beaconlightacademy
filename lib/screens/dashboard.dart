@@ -1,8 +1,13 @@
 import 'package:bla_flutter_app/controllers/dashboard_controller.dart';
+import 'package:bla_flutter_app/controllers/login_controller.dart';
 import 'package:bla_flutter_app/components/app_header.dart';
 import 'package:bla_flutter_app/components/app_footer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
+// Report Cards is enabled for good (2026-11-29, Samee's call) - shipping in
+// the next release.
+const bool kReportCardsEnabled = true;
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -39,14 +44,19 @@ class _DashboardState extends State<DashboardScreen> {
             title: "Dashboard",
             notificationCount: dashboardCtrl.totalUnread,
           ),
-          body: _buildBody(dashboardCtrl),
+          body: _buildBody(
+              dashboardCtrl,
+              Provider.of<LoginController>(context, listen: false)
+                      .getUser
+                      ?.role ==
+                  'parent'),
           bottomNavigationBar: const AppFooter(),
         );
       },
     );
   }
 
-  Widget _buildBody(DashboardController ctrl) {
+  Widget _buildBody(DashboardController ctrl, bool isParent) {
     // Scrollable: the un-scrolled Column here previously assumed its content
     // always fit the available body height, which held while there were
     // only 2 cards (1 row) - adding the Report Cards row pushed total
@@ -75,30 +85,35 @@ class _DashboardState extends State<DashboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              // Own row below Diary, half-width, empty space on the right
-              // under Correspondence - matches the approved mockup layout.
-              _buildMenuCard(
-                title: "Report Cards",
-                subtitle: "View grades",
-                // TODO: still a placeholder (a hand-drawn graph-with-axes,
-                // not the hand-illustrated artwork Diary/Correspondence use
-                // - gradients, shading, a 3D pen) - swap for a real
-                // illustrated asset matching the other two before this
-                // ships. Custom-painted rather than a built-in Material
-                // icon so it actually shows axis lines, per Samee's
-                // explicit ask (2026-11-25) after Icons.leaderboard's bars
-                // read as floating with no axes.
-                customIcon: const _ReportCardsGraphIcon(),
-                routeName: '/report-cards',
-                badgeCount: ctrl.unreadReportCards,
-              ),
-              const SizedBox(width: 16),
-              const Expanded(child: SizedBox.shrink()),
-            ],
-          ),
+          // Report Cards is a parent-facing feature (grades for their own
+          // kids) - staff have no equivalent use for it on their dashboard.
+          // Also gated behind kReportCardsEnabled for now - see its comment.
+          if (kReportCardsEnabled && isParent) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                // Own row below Diary, half-width, empty space on the right
+                // under Correspondence - matches the approved mockup layout.
+                _buildMenuCard(
+                  title: "Report Cards",
+                  subtitle: "View grades",
+                  // TODO: still a placeholder (a hand-drawn graph-with-axes,
+                  // not the hand-illustrated artwork Diary/Correspondence use
+                  // - gradients, shading, a 3D pen) - swap for a real
+                  // illustrated asset matching the other two before this
+                  // ships. Custom-painted rather than a built-in Material
+                  // icon so it actually shows axis lines, per Samee's
+                  // explicit ask (2026-11-25) after Icons.leaderboard's bars
+                  // read as floating with no axes.
+                  customIcon: const _ReportCardsGraphIcon(),
+                  routeName: '/report-cards',
+                  badgeCount: ctrl.unreadReportCards,
+                ),
+                const SizedBox(width: 16),
+                const Expanded(child: SizedBox.shrink()),
+              ],
+            ),
+          ],
           const SizedBox(height: 20),
         ],
       ),

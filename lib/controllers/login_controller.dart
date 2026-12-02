@@ -284,20 +284,29 @@ class LoginController with ChangeNotifier {
       String? storedPwd =
           await SecureStorageService.instance.read(key: username);
       bool checkPassword = storedPwd != null && storedPwd == password;
+      bool haveFreshUser = false;
       // print("DB exists for $username. Stored password ${storedPwd != null ? "found to be $storedPwd" : "not found"}. Password match: $checkPassword");
 
-      if (storedPwd == null) {
-        _showErrorDialog("Credential Error",
-            "Credentials not found. Deleting local data...... \nPlease try again.");
-        // 2. Close DB
-        var res = await _sqLiteDB?.close();
-        // print("Closing DB result: $res, deleting DB file for $username");
+      // ✅ FIX (2026-11-29): a missing or mismatched cached password used to
+      // be treated as "something went wrong, wipe local data" immediately -
+      // but no cached password is now the NORMAL state right after an
+      // ordinary Logout, which deliberately clears just the cached password
+      // (see logoutOrExit()) so it doesn't sit in secure storage forever on
+      // a shared device, while deliberately leaving the local database alone
+      // (that's what Reset App Data is for, not Logout). So verify whatever
+      // was just typed against the server instead of assuming corruption -
+      // only a password the server actually rejects is a real error now,
+      // and this branch never touches the local DB.
+      if (!checkPassword && password.isNotEmpty) {
+        haveFreshUser = await _serverLogin(username, password);
+        checkPassword = haveFreshUser;
+        if (checkPassword) storedPwd = password;
+      }
 
-        // 3. Delete DB File
-        if (username.isNotEmpty) {
-          await SQLiteDB.deleteDatabase(username);
-        }
-      } else if (checkPassword) {
+      if (!checkPassword) {
+        _showErrorDialog("Invalid Credentials",
+            "The username or password you entered is incorrect.");
+      } else {
         await createDB(username);
         var dbSuccess = await _sqLiteDB!.open(shouldCreateSchema: false);
 
@@ -319,9 +328,16 @@ class LoginController with ChangeNotifier {
             }
           }();
 
+          // Re-cache the password now that it's confirmed - a harmless
+          // rewrite on the fast local-match path (already cached), and the
+          // only place it gets cached again on the fresh server-verified
+          // path above (e.g. right after a Logout).
+          await SecureStorageService.instance
+              .write(key: username, value: storedPwd!);
+
           // Fix: Use bang operator (!)
           DataSyncService.instance.startSyncScheduler(
-              _dataRepository!, _sqLiteDB!, _authService, username, password);
+              _dataRepository!, _sqLiteDB!, _authService, username, storedPwd);
           setSyncingStateListener();
 
           initControllers();
@@ -329,7 +345,11 @@ class LoginController with ChangeNotifier {
           // Prefer a fresh profile from the server (picks up class
           // transfers, fee-defaulter status, etc.) so the topic healer
           // below has current data; fall back to the local cache offline.
-          bool haveFreshUser = await _serverLogin(username, storedPwd);
+          // Skip the extra round-trip if the server check above already
+          // got us a fresh profile.
+          if (!haveFreshUser) {
+            haveFreshUser = await _serverLogin(username, storedPwd);
+          }
           if (haveFreshUser && _user != null) {
             await _dataRepository!
                 .saveDataToLocal(TableNames.users, _user!.toSQLLiteMap());
@@ -533,6 +553,19 @@ class LoginController with ChangeNotifier {
     }
 
     // 4. Proceed with normal logout cleanup
+    // ✅ FIX (2026-11-29): this used to only remove the "who to auto-login
+    // as" pointer (userDataKey), leaving this account's cached password and
+    // refresh token in secure storage forever - confirmed live, both
+    // persisted indefinitely across normal logout/login cycles for
+    // different accounts on the same device. Logout is deliberately NOT
+    // touching the local database here (that's Reset App Data's job, in
+    // settings.dart) - only the credentials that let this account's session
+    // be silently resumed.
+    if (username.isNotEmpty) {
+      await SecureStorageService.instance.delete(key: username);
+      await SecureStorageService.instance
+          .delete(key: StorageStringsConstants.refreshTokenKey(username));
+    }
     _user = null;
     await _sqLiteDB?.close();
     syncStateStreamSubs?.cancel();

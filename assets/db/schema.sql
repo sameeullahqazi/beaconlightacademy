@@ -282,6 +282,17 @@ CREATE TABLE report_card_nur5_data (
     value          TEXT,
     isRtl          INT  DEFAULT 0,
     sortIndex      INT ,
+    -- Header fields (2026-11-28) - denormalized onto every row rather than a
+    -- separate table, same pattern examTypeLabel above already uses. Same
+    -- field set as report_card_header_6plus.
+    studentName    TEXT,
+    fathersName    TEXT,
+    grNo           TEXT,
+    rollNo         TEXT,
+    branch         TEXT,
+    classNumber    INT ,
+    section        TEXT,
+    classTeacher   TEXT,
     PRIMARY KEY (reportCardId, examTypeId, fieldId)
 );
 

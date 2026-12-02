@@ -137,7 +137,7 @@ class SQLiteDB extends BaseDB {
         },
         // Set the version. This executes the onCreate function and provides a
         // path to perform database upgrades and downgrades.
-        version: 4,
+        version: 5,
         onUpgrade: (db, oldVersion, newVersion) async {
           // idx_diaries_optimized (is_deleted, bRead, studentId, classId,
           // diaryType, diaryId DESC) doesn't cover createdDate, so
@@ -293,6 +293,31 @@ class SQLiteDB extends BaseDB {
                 PRIMARY KEY (reportCardId, examTypeId, fieldId)
               );
             ''');
+          }
+
+          // Report Card header data (2026-11-28) - NUR-5 was missing student
+          // name/father's name/GR#/class/class teacher entirely (confirmed
+          // gap on both client and server, see getAPIReportCardNur5()'s
+          // matching fix). Denormalized onto report_card_nur5_data's
+          // existing rows rather than a new table, mirroring how
+          // examTypeLabel already rides along per-row in that same table.
+          if (oldVersion < 5) {
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN studentName TEXT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN fathersName TEXT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN grNo TEXT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN rollNo TEXT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN branch TEXT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN classNumber INT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN section TEXT;');
+            await db.execute(
+                'ALTER TABLE report_card_nur5_data ADD COLUMN classTeacher TEXT;');
           }
         },
         onConfigure: (Database db) async {

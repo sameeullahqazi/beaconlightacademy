@@ -543,10 +543,79 @@ class DataRepository {
         );
       }
       if (messages.isNotEmpty) {
+        // ✅ FIX (2026-11-29): captured BEFORE the insert below, so the
+        // unread-count increment further down only counts messages
+        // genuinely new to this device. A full/wide re-sync (e.g.
+        // pull-to-refresh re-fetching a backlog) can legitimately re-return
+        // messages already synced in an earlier pass - without this check,
+        // re-processing the same message twice would double-count it into
+        // numUnreadMessages (confirmed live: one genuinely-new message plus
+        // a redundant backlog re-fetch inflated a thread's count to 30).
+        final incomingIds = messages.map((m) => m.id).toSet();
+        final existingIdRows = await _sqLiteDB.rawQuery(
+            "SELECT id FROM ${TableNames.correspondencesMessages} WHERE id IN (${incomingIds.join(',')})");
+        final alreadyExistingIds =
+            existingIdRows.map((r) => r['id'].toString()).toSet();
+
         await _sqLiteDB.executeTransaction(
           TableNames.correspondencesMessages,
           messages.map((m) => m.toSQLLiteMap()).toList(),
         );
+
+        // A reply to an EXISTING thread intentionally has no
+        // correspondences[] entry from the server (see this function's own
+        // comment above, and project_correspondence_sync_optimization_2026_11_25
+        // memory) - but nothing was updating that thread's own denormalized
+        // preview row (message/date/modifiedDate/numUnreadMessages), which
+        // is exactly what getCorrespondences() reads for the Correspondence
+        // list screen (it queries the correspondences table directly, not
+        // messages). Confirmed live: a reply delivered via live push
+        // updates the list correctly (_saveCorrespondenceLocally() in
+        // push_notification_service.dart already does this same update for
+        // the single-message push case), but the identical reply delivered
+        // through this regular/backfill sync path left the list showing a
+        // stale older preview indefinitely, even though the message itself
+        // was correctly saved into correspondencesMessages above.
+        final newThreadIds = correspondences.map((c) => c.id).toSet();
+        final repliesByThread = <String, List<CorrespondenceMessageModel>>{};
+        for (var m in messages) {
+          if (!newThreadIds.contains(m.correspondenceId)) {
+            repliesByThread.putIfAbsent(m.correspondenceId, () => []).add(m);
+          }
+        }
+        for (var entry in repliesByThread.entries) {
+          // ✅ FIX: this message model's own `createdDate` field is never
+          // actually populated by apiCorrespondenceSync's response (unlike
+          // the live push payload, which does carry a createdDate key -
+          // CorrespondenceMessageModel.fromMap() silently defaults a
+          // missing key to '', so comparing/writing createdDate here wrote
+          // an empty string into the thread's modifiedDate column,
+          // confirmed live: that sorted the thread to the very bottom of
+          // the list instead of the top, since getCorrespondences() orders
+          // by "modifiedDate DESC" and '' sorts after every real date
+          // string. `modifiedDate` is the field this sync source actually
+          // guarantees is populated (it's the cursor field itself).
+          final genuinelyNew = entry.value
+              .where((m) => !alreadyExistingIds.contains(m.id))
+              .toList();
+          if (genuinelyNew.isEmpty) continue;
+          // Multiple replies to the same thread can arrive in one sync
+          // batch - only the latest one's text/date should win the preview.
+          final latest = entry.value.reduce((a, b) =>
+              (DateTime.tryParse(a.modifiedDate) ?? DateTime(0))
+                      .isAfter(DateTime.tryParse(b.modifiedDate) ?? DateTime(0))
+                  ? a
+                  : b);
+          await rawUpdate(
+              "UPDATE ${TableNames.correspondences} SET bRead = 0, message = ?, date = ?, modifiedDate = ?, numUnreadMessages = IFNULL(numUnreadMessages, 0) + ? WHERE id = ?",
+              [
+                latest.message,
+                latest.date,
+                latest.modifiedDate,
+                genuinelyNew.length.toString(),
+                entry.key
+              ]);
+        }
       }
 
       // The cursor must advance even when only messages (no new threads)
