@@ -55,3 +55,9 @@ android/.gradle/
 *.db
 *.db-shm
 *.db-wal
+
+# Ad-hoc testing screenshots dropped at repo root during dev/emulator sessions
+/em_check*.png
+/phone_check*.png
+/screen_check*.png
+/dev_check*.png
