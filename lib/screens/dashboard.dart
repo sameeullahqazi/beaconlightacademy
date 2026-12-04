@@ -5,9 +5,12 @@ import 'package:bla_flutter_app/components/app_footer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-// Report Cards is enabled for good (2026-11-29, Samee's call) - shipping in
-// the next release.
-const bool kReportCardsEnabled = true;
+// ✅ FIX (2026-12-04, Samee's call): held back out of this specific build -
+// not needed here, and report-card sync was surfacing unrelated null-cast
+// noise (report_cards_list_source.dart:40 etc.) while testing the DB
+// storage fix. Not a reversal of the 2026-11-29 decision to ship it
+// permanently - just deferred one more build.
+const bool kReportCardsEnabled = false;
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});

@@ -24,20 +24,39 @@ class SQLiteDB extends BaseDB {
     // print("databaseExists - path: $path, exists: $exists");
     Directory appDocDir = Platform.isIOS
         ? await getLibraryDirectory()
-        : await getApplicationCacheDirectory();
+        : await getApplicationDocumentsDirectory();
     String databasePath = join(
       '${appDocDir.path}/${APIStrings.env}',
       '$dbName.db',
     );
     // print("databaseExists() - databasePath: $databasePath");
-    return await File(databasePath).exists();
+    if (await File(databasePath).exists()) return true;
+
+    // ✅ FIX (2026-12-04): login()'s own dbExists check (the one that
+    // decides first-login vs returning-user flow) uses this - a user whose
+    // DB hasn't been migrated to the new location yet (see open()'s own
+    // comment) would otherwise be wrongly treated as brand-new on their
+    // first login after this update, even with 50+MB of real existing
+    // local data sitting at the old cache-dir path. open()'s migration
+    // still runs and preserves the data regardless, but the flow/UX
+    // (fresh "Setting Up Profile" dialog, redundant server login) is
+    // wrong without this fallback.
+    if (!Platform.isIOS) {
+      Directory oldAppDocDir = await getApplicationCacheDirectory();
+      String oldDatabasePath = join(
+        '${oldAppDocDir.path}/${APIStrings.env}',
+        '$dbName.db',
+      );
+      return await File(oldDatabasePath).exists();
+    }
+    return false;
     // return exists;
   }
 
   static Future<String> deleteDBFileIfExists(String dbName) async {
     Directory appDocDir = Platform.isIOS
         ? await getLibraryDirectory()
-        : await getApplicationCacheDirectory();
+        : await getApplicationDocumentsDirectory();
     String databasePath = join(
       '${appDocDir.path}/${APIStrings.env}',
       '$dbName.db',
@@ -60,7 +79,7 @@ class SQLiteDB extends BaseDB {
 
     var appDocDir = Platform.isIOS
         ? await getLibraryDirectory()
-        : await getApplicationCacheDirectory();
+        : await getApplicationDocumentsDirectory();
 
     String path = join(
       '${appDocDir.path}/${APIStrings.env}',
@@ -78,7 +97,7 @@ class SQLiteDB extends BaseDB {
   }
 
   @override
-  Future<bool> open({bool shouldCreateSchema = true}) async {
+  Future<bool> open() async {
     try {
       if (Platform.isWindows || Platform.isLinux) {
         // Initialize FFI
@@ -105,11 +124,21 @@ class SQLiteDB extends BaseDB {
       // this step, it will use the sqlite version available on the system.
       // print("dbName: $dbName");
 
+      // ✅ FIX (2026-12-04): was getApplicationCacheDirectory() on Android -
+      // the OS is explicitly allowed to wipe an app's cache directory on
+      // its own, with no warning, whenever the device is low on storage.
+      // Observed live: the DB (all tables, including `users`) vanished
+      // between sessions while flutter_secure_storage's cached
+      // password/profile (stored elsewhere, never subject to this) stayed
+      // intact - the returning-user/auto-login paths below then believed
+      // they had a ready local DB and crashed deep in later, unrelated
+      // calls with "no such table", surfacing as a frozen login screen
+      // instead of a clear error. getApplicationDocumentsDirectory() is
+      // never cleared by the OS this way. iOS already used
+      // getLibraryDirectory(), which was never affected.
       Directory appDocDir = Platform.isIOS
           ? await getLibraryDirectory()
-          : Platform.isIOS
-              ? await getLibraryDirectory()
-              : await getApplicationCacheDirectory();
+          : await getApplicationDocumentsDirectory();
       if (!await appDocDir.exists()) {
         await appDocDir.create(recursive: true);
       }
@@ -117,6 +146,56 @@ class SQLiteDB extends BaseDB {
         '${appDocDir.path}/${APIStrings.env}',
         '$dbName.db',
       );
+
+      // One-time migration (Android only - iOS never used the cache dir):
+      // an already-installed user's existing, still-good local DB is
+      // sitting at the old cache-dir path. Move it over instead of
+      // treating this version's first run as a fresh DB, so they don't
+      // silently lose their local cache and pay for a full resync.
+      if (!Platform.isIOS) {
+        final newFile = File(databasePath);
+        if (!await newFile.exists()) {
+          Directory oldAppDocDir = await getApplicationCacheDirectory();
+          String oldDatabasePath = join(
+            '${oldAppDocDir.path}/${APIStrings.env}',
+            '$dbName.db',
+          );
+          final oldFile = File(oldDatabasePath);
+          if (await oldFile.exists()) {
+            // File.copy() doesn't create missing parent directories, unlike
+            // openDatabase() below (which does this internally) - this
+            // runs before that, so the destination's env subdirectory
+            // (e.g. app_flutter/prod/) may not exist yet on a device that
+            // has never used the new location before. Confirmed live:
+            // without this, the copy throws PathNotFoundException and
+            // crashes the entire login/auto-login flow.
+            await newFile.parent.create(recursive: true);
+            await oldFile.copy(databasePath);
+            // WAL mode (see onConfigure below) can leave recent writes
+            // sitting in -wal/-shm sidecar files rather than the main file
+            // itself until checkpointed - normally checkpointed on a clean
+            // close(), but an abrupt OS process kill (routine, and the
+            // whole reason this migration exists) can skip that. Bring
+            // those along too so a migrated DB can't silently lose
+            // whatever was last written.
+            for (final suffix in ['-wal', '-shm']) {
+              final sidecar = File('$oldDatabasePath$suffix');
+              if (await sidecar.exists()) {
+                await sidecar.copy('$databasePath$suffix');
+              }
+            }
+            try {
+              await oldFile.delete();
+              for (final suffix in ['-wal', '-shm']) {
+                final sidecar = File('$oldDatabasePath$suffix');
+                if (await sidecar.exists()) await sidecar.delete();
+              }
+            } catch (_) {
+              // best-effort - leftover cache files are harmless either way
+            }
+          }
+        }
+      }
 
       // Directory appDocDir = await getApplicationDocumentsDirectory();
       // String databasePath = join(appDocDir.path, '$dbName.db');
@@ -327,16 +406,22 @@ class SQLiteDB extends BaseDB {
         },
       );
 
-      if (shouldCreateSchema) {
-        // ✅ FIX (2026-11-25): createDb() can report success while actually
-        // leaving the real file with no schema at all (observed live:
-        // no exception anywhere, yet only sqflite's own auto-created
-        // android_metadata table existed afterward) - open() used to
-        // return true unconditionally here regardless, so callers believed
-        // the database was ready and went on to crash much later with a
-        // confusing "no such table" error instead of the existing
-        // "Database Error" dialog this failure case was always meant to
-        // show.
+      // ✅ FIX (2026-11-25, widened 2026-12-04): createDb() can report
+      // success while actually leaving the real file with no schema at all
+      // (observed live: no exception anywhere, yet only sqflite's own
+      // auto-created android_metadata table existed afterward). This used
+      // to only be checked when shouldCreateSchema was true (the
+      // first-time-login path) - but the far more common returning-user/
+      // auto-login paths pass shouldCreateSchema:false precisely because
+      // they assume the schema is already there, so they never checked at
+      // all and would crash much later with a confusing "no such table"
+      // error (e.g. after the OS wiped the old cache-dir DB location -
+      // see above) instead of a clear "Database Error". Checking
+      // unconditionally is always safe: a real schema already being
+      // present (the normal case) just skips createDb() entirely.
+      final existingTables = await database.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='users'");
+      if (existingTables.isEmpty) {
         final bool schemaOk = await createDb();
         if (!schemaOk) {
           return false;

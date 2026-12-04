@@ -7,7 +7,7 @@ class BaseDB {
   late Database database;
   late String dbName;
 
-  Future<bool> open({bool shouldCreateSchema = true}) async {
+  Future<bool> open() async {
     return true;
   }
 

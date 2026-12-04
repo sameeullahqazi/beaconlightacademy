@@ -204,7 +204,7 @@ class LoginController with ChangeNotifier {
           // Samee - 01/18/2026: We don't need to keep pinging the server here anymore
           // _authService.startKeepUserLoggedInScheduler();
 
-          var dbSuccess = await _sqLiteDB!.open(shouldCreateSchema: true);
+          var dbSuccess = await _sqLiteDB!.open();
 
           if (dbSuccess) {
             // ✅ Tell the app (and DashboardController) the DB is ready -
@@ -308,7 +308,7 @@ class LoginController with ChangeNotifier {
             "The username or password you entered is incorrect.");
       } else {
         await createDB(username);
-        var dbSuccess = await _sqLiteDB!.open(shouldCreateSchema: false);
+        var dbSuccess = await _sqLiteDB!.open();
 
         if (dbSuccess) {
           // ✅ One-time cleanup (2026-11-13): removes any duplicate diary
@@ -800,7 +800,7 @@ class LoginController with ChangeNotifier {
       // 5. Initialize Database & Repository
       await createDB(username);
 
-      var dbSuccess = await _sqLiteDB!.open(shouldCreateSchema: false);
+      var dbSuccess = await _sqLiteDB!.open();
       if (!dbSuccess) {
         print("Auto-Login: Failed to open database.");
         return false;

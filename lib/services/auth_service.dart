@@ -100,9 +100,26 @@ class AuthService {
         refreshToken = data?["refreshToken"];
         return user;
       }
-      // The server responded (we got this far without throwing) but said
-      // no - a genuine rejection, not a connectivity problem.
-      lastLoginFailureReason = LoginFailureReason.invalidCredentials;
+      // ✅ FIX (2026-12-03): was unconditionally invalidCredentials for ANY
+      // non-success response - but the server used to send the exact same
+      // HTTP 200 + success:false shape for a genuinely wrong password AND
+      // for any other unrelated server-side failure (a DB hiccup, a bug, a
+      // timeout), making them indistinguishable here. restapi.php now sends
+      // a real HTTP 401 specifically when the credentials/token were
+      // definitively rejected (see its own comment, API.class.php's "code
+      // 5" convention) - anything else is a networkError instead, which
+      // every caller already treats as "something's wrong, but don't erase
+      // the cached session over it" (see tryAutoLogin()'s invalidCredentials
+      // branch specifically, which deletes the cached password/refresh
+      // token). Confirmed live (parent reports, e.g. S.M. Zaryab
+      // 2026-12-02): a transient failure during the cold-start auto-login
+      // check was being misread as "password was changed," wiping real,
+      // still-valid credentials and forcing an unexplained logout that the
+      // user then couldn't always immediately log back into either (if the
+      // same transient issue was still ongoing).
+      lastLoginFailureReason = response.statusCode == 401
+          ? LoginFailureReason.invalidCredentials
+          : LoginFailureReason.networkError;
       return null;
     } catch (e, stackTrace) {
       print(
