@@ -1,5 +1,6 @@
 import 'package:bla_flutter_app/controllers/login_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -18,6 +19,12 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _errorMessage;
   bool _isLoading = false;
 
+  // ✅ NEW (2026-12-04): staff reports of login-time crashes had no way to
+  // tell us which build they were even on - visible here, on the one
+  // screen reachable without a successful login, so a screenshot alone is
+  // enough to identify the version regardless of where in the flow it fails.
+  String _versionLabel = "";
+
   // ✅ NEW COLOR THEME (From Mockup)
   final Color navyBlue = const Color(0xFF041434);
   final Color goldAccent = const Color(0xFFFFC107);
@@ -25,6 +32,11 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    PackageInfo.fromPlatform().then((info) {
+      if (mounted) {
+        setState(() => _versionLabel = "v${info.version}+${info.buildNumber}");
+      }
+    });
     // ✅ Surface a reason for landing here when tryAutoLogin() silently
     // failed due to secure storage losing a previously-cached password -
     // see the comment on pendingAutoLoginFailureMessage itself. Read it
@@ -219,14 +231,25 @@ class _LoginScreenState extends State<LoginScreen> {
                             await loginController.login(context: context);
 
                             // 4. Handle Failure
+                            // ✅ FIX (2026-12-04): _isLoading used to only
+                            // reset inside the getUser==null branch - but a
+                            // login that succeeds and then fails during the
+                            // data-download phase (e.g. the "Initialization
+                            // failed" dialog) leaves getUser non-null, so
+                            // this never ran and the button stayed frozen
+                            // on its spinner forever, with no way to retry.
+                            // Confirmed live. Always reset it; only the
+                            // generic credentials message is conditional,
+                            // since a download failure already shows its
+                            // own specific dialog.
                             if (mounted) {
-                              if (loginController.getUser == null) {
-                                setState(() {
-                                  _isLoading = false;
+                              setState(() {
+                                _isLoading = false;
+                                if (loginController.getUser == null) {
                                   _errorMessage =
                                       "Invalid credentials, missing students, or inactive user. Please check your details and try again.";
-                                });
-                              }
+                                }
+                              });
                             }
                           },
                     style: ElevatedButton.styleFrom(
@@ -283,6 +306,15 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
           ),
+
+          if (_versionLabel.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                _versionLabel,
+                style: const TextStyle(fontSize: 11, color: Colors.black38),
+              ),
+            ),
 
           // ✅ Mockup Bottom Border styling
           Container(

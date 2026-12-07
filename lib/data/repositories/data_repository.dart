@@ -38,6 +38,33 @@ class DataRepository {
 
   StreamController<String>? downloadingStatusStreamController;
 
+  // ✅ NEW (2026-12-04): staff reports of "Initialization failed" on first
+  // login gave no way to tell which entity failed or why - syncEntity()/
+  // syncCorrespondenceSyncDetails() each swallowed their real exception down
+  // to a bare bool, and downloadAllData() then re-threw an even more generic
+  // "Failure while syncing X" with no detail at all. Set to the deepest
+  // real cause available before returning false; read by the dialog's
+  // caller. Reset to null at the start of every downloadAllData() attempt.
+  String? lastDownloadError;
+
+  // ✅ FIX (2026-12-04): a network-layer failure's own ClientException.
+  // toString() embeds the full request URI, including the live
+  // accessToken/refreshToken query params - confirmed live, a forced
+  // connection-abort test put a real bearer token straight into the
+  // "Initialization failed" dialog. That dialog is exactly what a user
+  // would screenshot to report the problem, so redact before storing
+  // rather than at each individual data source's own exception text -
+  // this catches it regardless of which call or exception type leaked it.
+  // ✅ FIX (2026-12-04): replaceAll() with a RegExp doesn't expand
+  // backreferences in its replacement string (that's a replaceAllMapped()
+  // behavior) - confirmed live, this previously printed the literal text
+  // "$1=[redacted]" instead of "accessToken=[redacted]". The token value
+  // itself was still correctly stripped either way (the only thing that
+  // actually matters securitywise), but this fixes the cosmetic bug too.
+  String _redactTokens(String message) => message.replaceAllMapped(
+      RegExp(r'(accessToken|refreshToken)=[^&\s]+'),
+      (m) => '${m.group(1)}=[redacted]');
+
   final ApiDiariesDataSource _diaryDataSource = ApiDiariesDataSource();
   final ApiDiariesCommentsDataSource _diaryCommentsDataSource =
       ApiDiariesCommentsDataSource();
@@ -79,6 +106,11 @@ class DataRepository {
     // existing caller (login, Refresh button, resume/cold-start-sync).
     Set<FetchAction>? only,
   }) async {
+    // ✅ FIX (2026-12-04): reset at the start of every attempt, not just on
+    // failure - otherwise a stale message from a previous failed attempt
+    // this session could wrongly be shown for an unrelated later failure
+    // (or linger after an eventual success).
+    lastDownloadError = null;
     try {
       //Initialize controller if it is null
       downloadingStatusStreamController ??= StreamController<String>();
@@ -241,6 +273,12 @@ class DataRepository {
       return true;
     } catch (e, s) {
       print("Data Repository: Exception ${e.toString()} \n${s.toString()}");
+      // syncEntity()/syncCorrespondenceSyncDetails() already set this to the
+      // real underlying cause before returning false, which is what got
+      // re-thrown as this generic "Failure while syncing X" wrapper - only
+      // fall back to the wrapper's own text if nothing more specific was
+      // captured (e.g. an exception thrown directly in this method body).
+      lastDownloadError ??= _redactTokens(e.toString());
       return false;
     }
   }
@@ -494,6 +532,10 @@ class DataRepository {
       return true;
     } catch (e, s) {
       print("Data Repository: ${e.toString()} \n ${s.toString()}");
+      // ✅ FIX (2026-12-04): capture the real cause here, not just
+      // downloadAllData()'s generic "Failure while syncing X" wrapper -
+      // see lastDownloadError's own comment.
+      lastDownloadError = _redactTokens("$fetchAction: $e");
       return false;
     }
   }
@@ -639,6 +681,7 @@ class DataRepository {
       return true;
     } catch (e, s) {
       print("Data Repository: ${e.toString()} \n ${s.toString()}");
+      lastDownloadError = _redactTokens("correspondenceSync: $e");
       return false;
     }
   }

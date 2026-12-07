@@ -12,6 +12,7 @@ import 'package:bla_flutter_app/services/sercure_storage_service.dart';
 import 'package:bla_flutter_app/utils/helpers.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -247,9 +248,32 @@ class LoginController with ChangeNotifier {
               Get.offNamed('/dashboard');
             } else {
               Get.back();
-              SQLiteDB.deleteDatabase(username);
-              _showErrorDialog("Initialization failed",
-                  "Error occurred while downloading data.");
+              // ✅ FIX (2026-12-04): surface the real underlying reason
+              // (which entity failed and why) instead of always showing
+              // this same generic text - staff reports of this exact
+              // dialog gave no way to tell where in the sync it actually
+              // failed. Falls back to the old generic text if somehow
+              // nothing was captured.
+              final reason = _dataRepository?.lastDownloadError;
+              // ✅ FIX (2026-12-04): close the connection this attempt just
+              // opened before deleting the file, and actually await the
+              // delete - this call used to be both unawaited and run
+              // against a still-open connection, so it silently failed to
+              // clean up. Confirmed live: a failed first-time sync left a
+              // genuinely orphaned, partially-populated DB behind (e.g.
+              // thousands of diary rows but zero correspondences/contacts/
+              // classes, and no sync-cursor rows at all). The next login
+              // attempt then saw dbExists=true for that leftover file and
+              // silently took the returning-user path straight to the
+              // dashboard with that gap, instead of a clean, visible retry.
+              await _sqLiteDB?.close();
+              await SQLiteDB.deleteDatabase(username);
+              _showErrorDialog(
+                "Initialization failed",
+                "We couldn't finish setting up your account. Please check "
+                    "your internet connection and try again.",
+                details: reason,
+              );
             }
           } else {
             Get.back();
@@ -273,7 +297,11 @@ class LoginController with ChangeNotifier {
                 deviceId: _authService.pendingVerificationDeviceId!,
               ));
         } else {
-          SQLiteDB.deleteDatabase(username);
+          // Invalid credentials - createDB() was never reached on this
+          // attempt (only happens inside the loginSuccess branch above),
+          // so there's no live connection to close first, but still worth
+          // awaiting for consistency with the fix above.
+          await SQLiteDB.deleteDatabase(username);
         }
       } else {
         _showErrorDialog(
@@ -406,7 +434,14 @@ class LoginController with ChangeNotifier {
     }
   }
 
-  void _showErrorDialog(String title, String content) {
+  // ✅ FIX (2026-12-04): `details`, when provided, is the real technical
+  // cause (e.g. which entity failed and the underlying exception) - too
+  // noisy to show as the dialog's main text (confirmed live: a raw
+  // ClientException/URI is an unreadable wall of text to a non-technical
+  // user), but still worth making available on request so a user can
+  // actually share something useful when reporting a problem, instead of
+  // requiring physical device access to pull logs.
+  void _showErrorDialog(String title, String content, {String? details}) {
     Get.defaultDialog(
       title: title,
       middleText: content,
@@ -414,6 +449,24 @@ class LoginController with ChangeNotifier {
         onPressed: () => Get.back(),
         child: const Text("OK"),
       ),
+      cancel: details == null
+          ? null
+          : TextButton(
+              onPressed: () {
+                // ✅ FIX (2026-12-04): was also calling Get.snackbar() here
+                // for an in-app "Copied" confirmation - that left GetX's
+                // SnackbarController in a broken state (confirmed live:
+                // LateInitializationError on its internal _controller),
+                // which then poisoned every later Get.back() call app-wide
+                // (Get.back() always tries to close any current snackbar
+                // first) - including this same dialog's own OK button,
+                // which stopped responding entirely. The OS already shows
+                // its own "copied to clipboard" toast natively on modern
+                // Android, so this was redundant as well as broken.
+                Clipboard.setData(ClipboardData(text: details));
+              },
+              child: const Text("Copy Error Details"),
+            ),
     );
   }
 
