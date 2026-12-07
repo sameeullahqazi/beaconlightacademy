@@ -5,11 +5,9 @@ import 'package:bla_flutter_app/components/app_footer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-// ✅ FIX (2026-12-04, Samee's call): held back out of this specific build -
-// not needed here, and report-card sync was surfacing unrelated null-cast
-// noise (report_cards_list_source.dart:40 etc.) while testing the DB
-// storage fix. Not a reversal of the 2026-11-29 decision to ship it
-// permanently - just deferred one more build.
+// Held back again for this release build (Samee's call, 2026-12-07) -
+// briefly re-enabled just to verify report cards sync correctly for parent
+// accounts after the role-gating fix (confirmed working).
 const bool kReportCardsEnabled = false;
 
 class DashboardScreen extends StatefulWidget {
@@ -277,10 +275,10 @@ class _GraphIconPainter extends CustomPainter {
     const double axisRightX = 52;
 
     // Axis lines (the "L" the bars sit inside).
-    canvas.drawLine(
-        const Offset(originX, axisTopY), const Offset(originX, originY), axisPaint);
-    canvas.drawLine(
-        const Offset(originX, originY), const Offset(axisRightX, originY), axisPaint);
+    canvas.drawLine(const Offset(originX, axisTopY),
+        const Offset(originX, originY), axisPaint);
+    canvas.drawLine(const Offset(originX, originY),
+        const Offset(axisRightX, originY), axisPaint);
 
     // Three ascending bars, left to right.
     const double barWidth = 9;

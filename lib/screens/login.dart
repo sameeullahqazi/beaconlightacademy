@@ -1,5 +1,8 @@
 import 'package:bla_flutter_app/controllers/login_controller.dart';
+import 'package:bla_flutter_app/services/auth_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
@@ -17,7 +20,23 @@ class _LoginScreenState extends State<LoginScreen> {
   // UI State Variables
   bool _isPasswordVisible = false;
   String? _errorMessage;
+  // ✅ NEW (2026-12-07): the real technical cause for a networkError, kept
+  // separate from _errorMessage itself so the inline text stays plain -
+  // shown only via an optional "Copy Error Details" link, matching the
+  // same approach the download-failure dialog uses (Samee's call: even
+  // though this detail isn't sensitive, keep the user-facing text short).
+  String? _errorDetail;
   bool _isLoading = false;
+  // Created once rather than per-build/per-error so there's always exactly
+  // one to dispose - its onTap reads _errorDetail live at tap time, so it
+  // doesn't need recreating whenever that value changes.
+  late final TapGestureRecognizer _copyDetailsRecognizer =
+      TapGestureRecognizer()
+        ..onTap = () {
+          if (_errorDetail != null) {
+            Clipboard.setData(ClipboardData(text: _errorDetail!));
+          }
+        };
 
   // ✅ NEW (2026-12-04): staff reports of login-time crashes had no way to
   // tell us which build they were even on - visible here, on the one
@@ -57,6 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _usernameController.dispose();
     _passwordController.dispose();
+    _copyDetailsRecognizer.dispose();
     super.dispose();
   }
 
@@ -117,7 +137,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   // Username Field
                   TextField(
                     controller: _usernameController,
-                    onChanged: (_) => setState(() => _errorMessage = null),
+                    onChanged: (_) => setState(() {
+                      _errorMessage = null;
+                      _errorDetail = null;
+                    }),
                     decoration: InputDecoration(
                       labelText: "Username",
                       helperText:
@@ -145,7 +168,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(
                     controller: _passwordController,
                     obscureText: !_isPasswordVisible,
-                    onChanged: (_) => setState(() => _errorMessage = null),
+                    onChanged: (_) => setState(() {
+                      _errorMessage = null;
+                      _errorDetail = null;
+                    }),
                     decoration: InputDecoration(
                       labelText: "Password",
                       helperText:
@@ -190,8 +216,22 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (_errorMessage != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 8.0, left: 4.0),
-                      child: Text(
-                        _errorMessage!,
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: _errorMessage!),
+                            if (_errorDetail != null) ...[
+                              const TextSpan(text: "  "),
+                              TextSpan(
+                                text: "Copy Error Details",
+                                style: const TextStyle(
+                                  decoration: TextDecoration.underline,
+                                ),
+                                recognizer: _copyDetailsRecognizer,
+                              ),
+                            ],
+                          ],
+                        ),
                         style: const TextStyle(
                           color: Colors.red,
                           fontSize: 12,
@@ -217,6 +257,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               setState(() {
                                 _errorMessage =
                                     "Please enter username and password";
+                                _errorDetail = null;
                               });
                               return;
                             }
@@ -224,6 +265,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             // 2. Start Loading
                             setState(() {
                               _errorMessage = null;
+                              _errorDetail = null;
                               _isLoading = true;
                             });
 
@@ -246,8 +288,36 @@ class _LoginScreenState extends State<LoginScreen> {
                               setState(() {
                                 _isLoading = false;
                                 if (loginController.getUser == null) {
-                                  _errorMessage =
-                                      "Invalid credentials, missing students, or inactive user. Please check your details and try again.";
+                                  // ✅ FIX (2026-12-07): this used to show
+                                  // the same "Invalid credentials, missing
+                                  // students, or inactive user" text for
+                                  // EVERY failure reason, including a
+                                  // networkError - confirmed live, a staff
+                                  // member's login failed on her device
+                                  // alone (same credentials worked fine on
+                                  // 3 other phones) and this message wrongly
+                                  // pointed at her password/account instead
+                                  // of the real cause. Now shows what
+                                  // actually happened; the real technical
+                                  // detail is kept out of the inline text
+                                  // itself and only offered via the "Copy
+                                  // Error Details" link below (Samee's
+                                  // call) - see auth_service.dart's
+                                  // lastLoginErrorDetail for why it's safe
+                                  // to show at all (redacted of the
+                                  // password the request URL carries).
+                                  final reason =
+                                      loginController.authService.lastLoginFailureReason;
+                                  if (reason == LoginFailureReason.networkError) {
+                                    _errorMessage =
+                                        "We couldn't reach the server. Please check your internet connection and try again.";
+                                    _errorDetail = loginController
+                                        .authService.lastLoginErrorDetail;
+                                  } else {
+                                    _errorMessage =
+                                        "Invalid credentials, missing students, or inactive user. Please check your details and try again.";
+                                    _errorDetail = null;
+                                  }
                                 }
                               });
                             }

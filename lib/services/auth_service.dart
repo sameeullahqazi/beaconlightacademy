@@ -35,6 +35,17 @@ class AuthService {
   // username+password login. Set on every successful login()/refresh().
   String? refreshToken;
   LoginFailureReason lastLoginFailureReason = LoginFailureReason.none;
+  // ✅ NEW (2026-12-07): the login screen used to show the exact same
+  // generic "Invalid credentials, missing students, or inactive user" text
+  // for every failure reason, including a networkError - confirmed live,
+  // a staff member's login failed on her device alone (same credentials
+  // worked fine elsewhere), and that message wrongly pointed at her
+  // password instead of the real cause. Set to the real underlying cause
+  // before returning null below; read by the login screen alongside
+  // lastLoginFailureReason. login()'s own request URL embeds the raw
+  // password as a query param, so this is redacted via _redactLoginUrl()
+  // before being stored anywhere - never the raw exception text directly.
+  String? lastLoginErrorDetail;
   // OTP new-device gate: set alongside LoginFailureReason.verificationRequired
   // so the caller knows which account/device to carry into the Firebase
   // Phone Auth flow and the verifyDeviceOTP() call that follows it.
@@ -44,6 +55,16 @@ class AuthService {
   APIClient _apiClient = APIClient(APIStrings.baseUrl);
 
   AuthService(this._baseUrl);
+
+  // ✅ NEW (2026-12-07): login()'s own request URL embeds the raw password
+  // (and username) as plaintext query params - any exception thrown while
+  // making that request (e.g. a ClientException from http.post()) embeds
+  // the full request URI in its own toString(), which would otherwise leak
+  // the password straight into a user-facing error message/support
+  // screenshot. Strips everything from "uri=" onward rather than trying to
+  // regex out individual params, since that's the one place the URL (and
+  // therefore the password) can appear in these messages.
+  String _redactLoginUrl(String message) => message.split('uri=').first.trim();
 
   // [deviceId] is optional so every existing call site keeps working
   // untouched if it doesn't pass one - but every real Flutter call site
@@ -61,6 +82,7 @@ class AuthService {
     }
     // print("auth_service login url: $url");
     lastLoginFailureReason = LoginFailureReason.none;
+    lastLoginErrorDetail = null;
     pendingVerificationUserId = null;
     pendingVerificationDeviceId = null;
     try {
@@ -120,11 +142,15 @@ class AuthService {
       lastLoginFailureReason = response.statusCode == 401
           ? LoginFailureReason.invalidCredentials
           : LoginFailureReason.networkError;
+      // response.body never echoes the request URL back, so no redaction
+      // needed here - just the server's own (short) error shape.
+      lastLoginErrorDetail = "HTTP ${response.statusCode}: ${response.body}";
       return null;
     } catch (e, stackTrace) {
       print(
           "Exception in AuthService: ${e.toString()}, stackTrace: $stackTrace");
       lastLoginFailureReason = LoginFailureReason.networkError;
+      lastLoginErrorDetail = _redactLoginUrl(e.toString());
       return null;
     }
   }

@@ -304,8 +304,17 @@ class LoginController with ChangeNotifier {
           await SQLiteDB.deleteDatabase(username);
         }
       } else {
-        _showErrorDialog(
-            "No Internet", "Internet access is required for first setup.");
+        // ✅ FIX (2026-12-07): removed the dialog here too (Samee's call,
+        // same reasoning as the returning-user flow above) - but this path
+        // never calls _serverLogin(), so lastLoginFailureReason/
+        // lastLoginErrorDetail would otherwise be left stale from whatever
+        // the previous login attempt set (or LoginFailureReason.none on a
+        // fresh app session), and login.dart's inline message picks its
+        // text based on exactly that value. Set explicitly here so the
+        // inline message is correct regardless of prior state.
+        _authService.lastLoginFailureReason = LoginFailureReason.networkError;
+        _authService.lastLoginErrorDetail =
+            "No internet connection detected on this device.";
       }
     } else {
       // --- RETURNING USER FLOW ---
@@ -332,8 +341,14 @@ class LoginController with ChangeNotifier {
       }
 
       if (!checkPassword) {
-        _showErrorDialog("Invalid Credentials",
-            "The username or password you entered is incorrect.");
+        // ✅ FIX (2026-12-07): used to also show a dialog here (Connection
+        // Error/Invalid Credentials) - Samee's call, that's redundant now
+        // that login.dart's own inline red error text (driven by the same
+        // getUser==null check after this method returns) already shows the
+        // equivalent message with a "Copy Error Details" link. Leaving this
+        // branch empty just lets checkPassword stay false and falls
+        // through to that inline handling instead of popping a second,
+        // duplicate alert on top of it.
       } else {
         await createDB(username);
         var dbSuccess = await _sqLiteDB!.open();

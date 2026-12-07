@@ -117,6 +117,28 @@ class DataRepository {
 
       // print("dataRepository::downloadAllData() - isEmployee: $isEmployee");
 
+      // ✅ FIX (2026-12-07): Report Cards were being synced (fetched AND
+      // stored locally) for every account regardless of role, even though
+      // staff never see them at all - the dashboard menu entry is already
+      // parent-only (dashboard.dart), but nothing gated the sync itself.
+      // Samee's call: staff shouldn't pull or store this data at all, not
+      // just hide it in the UI. `isEmployee` (the param above) looked like
+      // the right tool for this but is dead - every real call site
+      // hardcodes it to false - so this reads the role actually saved
+      // locally instead (same source of truth as the parent-only menu
+      // check and the fee-defaulter check elsewhere). Defaults to true
+      // (sync, the original behavior) if the role can't be determined yet,
+      // so this can only ever skip MORE than before, never accidentally
+      // skip it for an actual parent.
+      bool isParentAccount = true;
+      if (userId != null) {
+        final userRows = await _sqLiteDB
+            .rawQuery("SELECT role FROM ${TableNames.users} WHERE id = '$userId'");
+        if (userRows.isNotEmpty) {
+          isParentAccount = userRows.first['role'] == 'parent';
+        }
+      }
+
       var success = true;
 
       if (only == null || only.contains(FetchAction.diaries)) {
@@ -217,7 +239,10 @@ class DataRepository {
       // feature, not core data parents already depend on (unlike Diary/
       // Correspondence above), so a failure here is logged and swallowed
       // rather than thrown.
-      if (only == null || only.contains(FetchAction.reportCardsList)) {
+      // ✅ FIX (2026-12-07): all three blocks below also gated on
+      // isParentAccount - see its own comment above.
+      if (isParentAccount &&
+          (only == null || only.contains(FetchAction.reportCardsList))) {
         success = await syncEntity(
           cookies,
           0,
@@ -234,7 +259,8 @@ class DataRepository {
         }
       }
 
-      if (only == null || only.contains(FetchAction.reportCard6Plus)) {
+      if (isParentAccount &&
+          (only == null || only.contains(FetchAction.reportCard6Plus))) {
         success = await syncReportCard6PlusDetails(
           cookies,
           userId: userId,
@@ -245,7 +271,8 @@ class DataRepository {
         }
       }
 
-      if (only == null || only.contains(FetchAction.reportCardNur5)) {
+      if (isParentAccount &&
+          (only == null || only.contains(FetchAction.reportCardNur5))) {
         success = await syncEntity(
           cookies,
           0,

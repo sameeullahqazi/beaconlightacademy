@@ -163,6 +163,13 @@ class _CorrespondenceListState extends State<CorrespondenceList> {
 
   DashboardController? _dashCtrl; // ✅ 1. Add this controller reference
 
+  // ✅ FIX (2026-12-07): a parent was seeing "Muhammad Sahib (4F Maymaar)"
+  // (the student+class label) instead of the staff member's name -
+  // _buildCorrespondenceItem() below always preferred studentName whenever
+  // present, with no role check at all. Cached once here (role doesn't
+  // change mid-session) rather than re-reading it per list item.
+  String? _userRole;
+
   @override
   void initState() {
     super.initState();
@@ -187,6 +194,10 @@ class _CorrespondenceListState extends State<CorrespondenceList> {
     // ✅ 2. THE BULLETPROOF LISTENER
     _dashCtrl = Provider.of<DashboardController>(context, listen: false);
     _dashCtrl?.addListener(_onDashboardUpdated);
+
+    _userRole = Provider.of<LoginController>(context, listen: false)
+        .getUser
+        ?.role;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _isFirstBuild = false;
@@ -415,10 +426,19 @@ class _CorrespondenceListState extends State<CorrespondenceList> {
     final bool isUnread = item.bRead == 0;
     final bool isClosed = item.isClosed;
 
+    // ✅ FIX (2026-12-07): a parent should always see the staff member's
+    // name (contactName, falling back to senderName for threads created
+    // via the new-correspondence push path, which never computes
+    // contactName at all); staff's own view (student + class) is
+    // unchanged, per Samee's explicit call not to touch that.
+    final String displayName = _userRole == 'parent'
+        ? (item.contactName ?? item.senderName ?? "Unknown Sender")
+        : (item.studentName ?? item.senderName ?? "Unknown Sender");
+
     // Parse initials safely
     String initials = "??";
     if (item.senderName != null && item.senderName!.isNotEmpty) {
-      initials = getInitials(item.studentName ?? item.senderName ?? "Unknown");
+      initials = getInitials(displayName);
     }
 
     return InkWell(
@@ -567,7 +587,7 @@ class _CorrespondenceListState extends State<CorrespondenceList> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    item.studentName ?? item.senderName ?? "Unknown Sender",
+                    displayName,
                     style: TextStyle(
                         fontWeight: FontWeight.w600,
                         color: isClosed
