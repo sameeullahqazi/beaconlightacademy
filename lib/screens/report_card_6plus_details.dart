@@ -44,6 +44,24 @@ String _displayRating(String? raw) {
   }
 }
 
+// A recording slip row can exist for a subject/exam type before any marks
+// are actually entered - the backend then sends "" rather than null for
+// maxMarks/marksObtained (see ReportCard::getMaxAndObtainedMarks()). Treat
+// that (or any other non-numeric value) as 0, same as the null case.
+num _safeNum(dynamic v) {
+  if (v is num) return v;
+  if (v is String) return num.tryParse(v) ?? 0;
+  return 0;
+}
+
+// Same blank-string case, but for display cells - show '-' so an ungraded
+// cell doesn't read as a real zero score.
+String _displayMarks(dynamic v) {
+  if (v == null) return '-';
+  if (v is String && num.tryParse(v) == null) return '-';
+  return v.toString();
+}
+
 // [background, text] pair per rating - same palette as the NUR-5 grade
 // pills (_gradeColors in report_card_nur5_details.dart) for visual
 // consistency across the two report card types: best tier green, mid blue,
@@ -115,7 +133,16 @@ class _ReportCard6PlusDetailsScreenState
     // only pick up a sync's changes on next initState() or pull-to-refresh.
     _syncSubscription = DataSyncService.instance.stateStream.listen((state) {
       if (state == SyncState.synced) {
-        if (mounted) _loadData();
+        // A sync landing here can change which exam types exist (e.g. an
+        // admin hiding/unhiding one - see data_repository.dart's
+        // syncReportCard6PlusDetails()), which can shrink _pageCount out
+        // from under whatever page is currently showing. Route this through
+        // the loading state (same spinner the first load uses) rather than
+        // swapping page content instantly under the user.
+        if (mounted) {
+          setState(() => _isLoading = true);
+          _loadData();
+        }
       }
     });
   }
@@ -163,11 +190,23 @@ class _ReportCard6PlusDetailsScreenState
       ..sort((a, b) => (a['examTypeId'] as int).compareTo(b['examTypeId'] as int));
 
     if (mounted) {
+      // A resync can shrink the exam-type set (see the sync listener's
+      // comment above) - clamp so a page index left over from before the
+      // reload can't point past the end of the new, possibly-shorter pager.
+      final newPageCount = enteredExamTypes.length + (enteredExamTypes.length >= 2 ? 2 : 0);
+      final clampedIndex =
+          newPageCount == 0 ? 0 : _pageIndex.clamp(0, newPageCount - 1);
       setState(() {
         _header = header;
         _summaryByExamType = enteredExamTypes;
         _marksByExamType = marksByExamType;
+        _pageIndex = clampedIndex;
         _isLoading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_pageController.hasClients && _pageController.page?.round() != clampedIndex) {
+          _pageController.jumpToPage(clampedIndex);
+        }
       });
     }
   }
@@ -201,13 +240,12 @@ class _ReportCard6PlusDetailsScreenState
               ? const Center(child: Text("No marks entered yet."))
               : Column(
                   children: [
-                    // Tab bar first, pager below it - same order as NUR-5's
-                    // report_card_nur5_details.dart, so the tab bar sits in a
-                    // fixed position whether or not the pager is showing.
+                    // Pager above the tab bar (2026-12-09, Samee's request) -
+                    // same order as NUR-5's report_card_nur5_details.dart.
                     // Cover is exam-type independent (same header regardless
                     // of page), so the pager doesn't apply while viewing it.
-                    _buildTabBar(),
                     if (_tab != 'cover') _buildPager(),
+                    _buildTabBar(),
                     Expanded(
                       child: _tab == 'cover'
                           ? _buildCoverTab()
@@ -317,7 +355,7 @@ class _ReportCard6PlusDetailsScreenState
     // swipeable page past Annual instead (see _isGraphPageFor()).
     final tabs = ['cover', 'score', 'summary', 'remarks'];
     final labels = {
-      'cover': 'Cover',
+      'cover': 'Main',
       'score': 'Marks',
       'summary': 'Summary',
       'remarks': 'Remarks',
@@ -371,10 +409,12 @@ class _ReportCard6PlusDetailsScreenState
   // Matches the web print preview's own header fields exactly (Name,
   // Father's Name, GR Number, Class Roll Number, Branch, Class, Section,
   // Class Teacher) - see views/report-card-preview.view.php.
-  // `expand`: used by the standalone Cover tab (_buildCoverTab()) to fill
-  // the full page height, rows spread via spaceEvenly instead of bunching
-  // at the top. Default (false) keeps the original compact-card look.
-  Widget _buildHeaderCard({bool expand = false}) {
+  // ✅ CHANGED (2026-12-09): rows used to be spread via spaceEvenly across
+  // the whole Cover/Main tab's height (Samee: "spacing between the field
+  // rows is a bit too much") - now packed near the top with a fixed,
+  // deliberate gap, divider lines between rows for structure, and the
+  // value column in the app's navy brand color instead of plain near-black.
+  Widget _buildHeaderCard() {
     final h = _header!;
     // Class + Branch merged into one row ("7A Gulshan") rather than two
     // separate rows for what reads as a single piece of information.
@@ -389,7 +429,7 @@ class _ReportCard6PlusDetailsScreenState
       ['Class Teacher', h['classTeacher']?.toString()],
     ];
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -400,11 +440,17 @@ class _ReportCard6PlusDetailsScreenState
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: expand ? MainAxisAlignment.spaceEvenly : MainAxisAlignment.start,
-        children: rows.map((r) {
+        mainAxisSize: MainAxisSize.min,
+        children: rows.asMap().entries.map((entry) {
+          final isLast = entry.key == rows.length - 1;
+          final r = entry.value;
           final value = (r[1] == null || r[1]!.trim().isEmpty) ? '-' : r[1]!;
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3.5),
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            decoration: isLast
+                ? null
+                : const BoxDecoration(
+                    border: Border(bottom: BorderSide(color: Color(0xFFF1F2F4)))),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -416,7 +462,7 @@ class _ReportCard6PlusDetailsScreenState
                 Expanded(
                   child: Text(value,
                       style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF111827))),
+                          fontSize: 15, fontWeight: FontWeight.w600, color: navyBlue)),
                 ),
               ],
             ),
@@ -426,14 +472,24 @@ class _ReportCard6PlusDetailsScreenState
     );
   }
 
-  // No extra ListView padding - mirrors NUR-5's _buildCoverTab().
+  // ✅ CHANGED (2026-12-09): no longer forced to fill the full tab height
+  // (that's what was spreading the rows apart edge-to-edge) - the card now
+  // sizes to its own content, same as the other tabs. Still wrapped in
+  // Expanded by the caller (so it can share layout space with the tab
+  // bar/pager above it), so this needs an explicit top alignment - an
+  // Expanded child is always given a tight height, and a bare Padding
+  // would otherwise stretch the card to fill it regardless of the
+  // Column's own mainAxisSize.
   Widget _buildCoverTab() {
     if (_header == null) {
       return const Center(child: Text("No data entered yet."));
     }
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: SizedBox.expand(child: _buildHeaderCard(expand: true)),
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: _buildHeaderCard(),
+      ),
     );
   }
 
@@ -460,11 +516,9 @@ class _ReportCard6PlusDetailsScreenState
           final sid = m['subjectId'] as int;
           final entry = bySubject.putIfAbsent(sid,
               () => {'subjectName': m['subjectName'], 'obt': 0.0, 'max': 0.0, 'passingPct': 0.0});
-          entry['obt'] = (entry['obt'] as double) +
-              ((m['obtainedMarks'] as num?)?.toDouble() ?? 0);
-          entry['max'] =
-              (entry['max'] as double) + ((m['maxMarks'] as num?)?.toDouble() ?? 0);
-          final thisPassingPct = (m['passingMarks'] as num?)?.toDouble() ?? 0;
+          entry['obt'] = (entry['obt'] as double) + _safeNum(m['obtainedMarks']).toDouble();
+          entry['max'] = (entry['max'] as double) + _safeNum(m['maxMarks']).toDouble();
+          final thisPassingPct = _safeNum(m['passingMarks']).toDouble();
           if (thisPassingPct > (entry['passingPct'] as double)) {
             entry['passingPct'] = thisPassingPct;
           }
@@ -498,17 +552,17 @@ class _ReportCard6PlusDetailsScreenState
       final examTypeId = _summaryByExamType[pageIdx]['examTypeId'] as int;
       final marks = _marksByExamType[examTypeId] ?? [];
       rows = marks.map((m) {
-        final max = (m['maxMarks'] as num?)?.toDouble() ?? 0;
-        final obt = (m['obtainedMarks'] as num?)?.toDouble() ?? 0;
-        final passingPct = (m['passingMarks'] as num?)?.toDouble() ?? 0;
+        final max = _safeNum(m['maxMarks']).toDouble();
+        final obt = _safeNum(m['obtainedMarks']).toDouble();
+        final passingPct = _safeNum(m['passingMarks']).toDouble();
         final pct = max > 0 ? (obt / max * 100) : 0.0;
         totalMax += max;
         totalObt += obt;
         return {
           'subjectName': m['subjectName'],
-          'max': m['maxMarks'],
-          'col1': m['obtainedMarks'],
-          'col2': m['highestMarks'] ?? '-',
+          'max': _displayMarks(m['maxMarks']),
+          'col1': _displayMarks(m['obtainedMarks']),
+          'col2': _displayMarks(m['highestMarks']),
           'pct': pct,
           'failed': passingPct > pct,
         };
@@ -823,8 +877,8 @@ class _ReportCard6PlusDetailsScreenState
       double sumObt = 0, sumMax = 0;
       for (var m in marks) {
         final name = m['subjectName']?.toString() ?? '';
-        final max = (m['maxMarks'] as num?)?.toDouble() ?? 0;
-        final obt = (m['obtainedMarks'] as num?)?.toDouble() ?? 0;
+        final max = _safeNum(m['maxMarks']).toDouble();
+        final obt = _safeNum(m['obtainedMarks']).toDouble();
         if (!subjectPctSeries.containsKey(name)) {
           subjectNames.add(name);
           subjectPctSeries[name] = [];

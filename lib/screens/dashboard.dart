@@ -5,10 +5,9 @@ import 'package:bla_flutter_app/components/app_footer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-// Held back again for this release build (Samee's call, 2026-12-07) -
-// briefly re-enabled just to verify report cards sync correctly for parent
-// accounts after the role-gating fix (confirmed working).
-const bool kReportCardsEnabled = false;
+// Enabled for the 2026-12-08 test-users APK (Google Drive distribution,
+// not the production AAB) - the live/production build keeps this false.
+const bool kReportCardsEnabled = true;
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});

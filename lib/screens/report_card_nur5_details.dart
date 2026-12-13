@@ -204,8 +204,10 @@ class _ReportCardNur5DetailsScreenState
               ? const Center(child: Text("No data entered yet."))
               : Column(
                   children: [
-                    _buildTabBar(),
+                    // Pager above the tab bar (2026-12-09, Samee's request) -
+                    // same order as 6+'s report_card_6plus_details.dart.
                     if (_tab == 'grades') _buildPager(),
+                    _buildTabBar(),
                     Expanded(
                       child: _tab == 'cover'
                           ? _buildCoverTab()
@@ -232,7 +234,7 @@ class _ReportCardNur5DetailsScreenState
   // report card screens (navy selected label + gold underline).
   Widget _buildTabBar() {
     final tabs = [
-      ['cover', 'Cover'],
+      ['cover', 'Main'],
       ['grades', 'Grades'],
     ];
     return Container(
@@ -269,17 +271,20 @@ class _ReportCardNur5DetailsScreenState
   }
 
   // The header is the same regardless of exam type, so unlike the Grades
-  // tab there's no pager/swipe here - just a single static view.
-  // ✅ FIX (2026-11-28): spans the full page height now (was a compact card
-  // at the top with a large empty area below) - the card's own rows spread
-  // out via spaceEvenly instead of bunching at the top.
+  // tab there's no pager/swipe here - just a single static view. Aligned
+  // top-center (not a bare Padding) since the caller wraps this in
+  // Expanded, which always gives a tight height - without this, the card
+  // would stretch to fill it regardless of its own content size.
   Widget _buildCoverTab() {
     if (_header == null) {
       return const Center(child: Text("No data entered yet."));
     }
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: SizedBox.expand(child: _buildHeaderCard(expand: true)),
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: _buildHeaderCard(),
+      ),
     );
   }
 
@@ -292,11 +297,11 @@ class _ReportCardNur5DetailsScreenState
   // Matches 6+'s _buildHeaderCard() exactly (same field set, same layout) -
   // see report_card_6plus_details.dart's matching comment for the web
   // print-preview source these fields mirror.
-  // `expand`: used by the standalone Cover tab (_buildCoverTab()) to fill
-  // the full page height, rows spread via spaceEvenly instead of bunching
-  // at the top. Default (false) keeps the original compact-card look, kept
-  // in case this is ever reused inline elsewhere again.
-  Widget _buildHeaderCard({bool expand = false}) {
+  // ✅ CHANGED (2026-12-09): rows used to be spread via spaceEvenly across
+  // the whole Main tab's height - now packed near the top with a fixed,
+  // deliberate gap, divider lines between rows for structure, and the
+  // value column in the app's navy brand color instead of plain near-black.
+  Widget _buildHeaderCard() {
     final h = _header!;
     final classAndBranch =
         '${h['classNumber'] ?? ''}${h['section'] ?? ''} ${h['branch'] ?? ''}'.trim();
@@ -309,8 +314,7 @@ class _ReportCardNur5DetailsScreenState
       ['Class Teacher', h['classTeacher']?.toString()],
     ];
     return Container(
-      margin: expand ? EdgeInsets.zero : const EdgeInsets.fromLTRB(14, 14, 14, 0),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -321,11 +325,17 @@ class _ReportCardNur5DetailsScreenState
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: expand ? MainAxisAlignment.spaceEvenly : MainAxisAlignment.start,
-        children: rows.map((r) {
+        mainAxisSize: MainAxisSize.min,
+        children: rows.asMap().entries.map((entry) {
+          final isLast = entry.key == rows.length - 1;
+          final r = entry.value;
           final value = (r[1] == null || r[1]!.trim().isEmpty) ? '-' : r[1]!;
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3.5),
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            decoration: isLast
+                ? null
+                : const BoxDecoration(
+                    border: Border(bottom: BorderSide(color: Color(0xFFF1F2F4)))),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -337,7 +347,7 @@ class _ReportCardNur5DetailsScreenState
                 Expanded(
                   child: Text(value,
                       style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF111827))),
+                          fontSize: 15, fontWeight: FontWeight.w600, color: navyBlue)),
                 ),
               ],
             ),

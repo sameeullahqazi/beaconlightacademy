@@ -752,11 +752,13 @@ class DataRepository {
       var headerRows = <Map<String, dynamic>>[];
       var marksRows = <Map<String, dynamic>>[];
       var summaryRows = <Map<String, dynamic>>[];
+      var syncedReportCardIds = <dynamic>[];
       String latestDateStr = modifiedDate ?? '';
 
       for (var rcDynamic in reportCards) {
         var rc = rcDynamic as Map<String, dynamic>;
         var reportCardId = rc['reportCardId'];
+        syncedReportCardIds.add(reportCardId);
 
         final header = rc['header'] as Map<String, dynamic>?;
         if (header != null) {
@@ -825,6 +827,22 @@ class DataRepository {
       }
 
       downloadingStatusStreamController?.add("Saving report card details to database");
+      // executeTransaction() only inserts/replaces - it never deletes a row
+      // that's no longer part of the incoming set. That's fine for header
+      // (one row per reportCardId, always fully overwritten), but marks/
+      // summary have one row per exam type - if an exam type that was
+      // previously synced gets hidden server-side (admin unchecks "Online
+      // Status" for it), the server simply stops returning that exam type's
+      // row, and without this delete the old one would sit in local SQLite
+      // forever, keeping its tab visible even after a resync picks up the
+      // change (see bug_report_card_examtype_hide_stale_cache, 2026-12-09).
+      if (syncedReportCardIds.isNotEmpty) {
+        final idList = syncedReportCardIds.join(',');
+        await _sqLiteDB.delete(
+            TableNames.reportCardMarks6Plus, "reportCardId in ($idList)", []);
+        await _sqLiteDB.delete(TableNames.reportCardSummary6Plus,
+            "reportCardId in ($idList)", []);
+      }
       await _sqLiteDB.executeTransaction(TableNames.reportCardHeader6Plus, headerRows);
       await _sqLiteDB.executeTransaction(TableNames.reportCardMarks6Plus, marksRows);
       await _sqLiteDB.executeTransaction(TableNames.reportCardSummary6Plus, summaryRows);
